@@ -868,6 +868,24 @@ function vcTipoCoincide(r,tipo,analisis){const c=analisis||vcClasificar(r.text);
         } finally {commentsRequestRunning=false;}
       }
 
+      function normalizeLiveImprovementCounts(row){
+        // Compatibilidad con el nombre publicado por la fuente; nunca sustituir un campo ausente por cero.
+        const aliases={MEJORA_COLORES_N:'MEJORA_COLORreES_N'};
+        const normalized={...row};
+        const present=value=>value!==null&&value!==undefined&&String(value).trim()!=='';
+        for(const [,key] of groups.improve){
+          const alias=aliases[key];
+          const canonical=present(row[key]);
+          const alternate=alias&&present(row[alias]);
+          if(canonical&&alternate&&Number(row[key])!==Number(row[alias]))throw Error('Valores de mejora contradictorios: '+key);
+          const value=canonical?row[key]:alternate?row[alias]:undefined;
+          const count=Number(value);
+          if(!present(value)||!Number.isSafeInteger(count)||count<0||count>Number(row.VALIDAS))throw Error('Conteo de mejora no disponible o inválido: '+key);
+          normalized[key]=count;
+        }
+        return normalized;
+      }
+
       async function refreshDashboard(){
         refreshButton.disabled=true;
         status.textContent='Cargando información…';
@@ -880,10 +898,10 @@ function vcTipoCoincide(r,tipo,analisis){const c=analisis||vcClasificar(r.text);
           if(data.schemaVersion!==3)throw Error('La conexión aún usa el corte anterior; se conserva el respaldo corregido.');
           if(!data.ok||!Array.isArray(data.modelRows)||!data.modelRows.length)throw Error('Resultados no disponibles.');
           const followDefault=q('bp-period').value===cxPeriodMeta.defaultMonth;
-          cxPeriodMeta={cutoff:data.cutoff||cxPeriodMeta.cutoff,partialMonth:data.partialMonth||'',defaultMonth:data.defaultMonth||cxPeriodMeta.defaultMonth};
           const names=['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
           const dateKey=label=>{const [month,year]=label.split(' ');return Number(year)*12+names.indexOf(month);};
-          const models=data.modelRows.filter(r=>r.MES&&r.ALCANCE&&r.MODELO&&Number.isFinite(Number(r.VALIDAS)));
+          const models=data.modelRows.filter(r=>r.MES&&r.ALCANCE&&r.MODELO&&Number.isFinite(Number(r.VALIDAS))).map(normalizeLiveImprovementCounts);
+          cxPeriodMeta={cutoff:data.cutoff||cxPeriodMeta.cutoff,partialMonth:data.partialMonth||'',defaultMonth:data.defaultMonth||cxPeriodMeta.defaultMonth};
           snapshot.months=[...new Set(models.map(r=>r.MES))].sort((a,b)=>dateKey(a)-dateKey(b));
           snapshot.chans=[...new Set(['GLOBAL',...models.map(r=>r.ALCANCE)])];
           snapshot.models=[...new Set(models.map(r=>r.MODELO))].sort((a,b)=>a.localeCompare(b,'es'));
@@ -901,7 +919,7 @@ function vcTipoCoincide(r,tipo,analisis){const c=analisis||vcClasificar(r.text);
 
           render();
         }catch(error){
-          status.textContent='Mostrando respaldo corregido al 4 de diciembre · No se pudo actualizar la conexión';
+          status.textContent='No se pudo actualizar la fuente; se conservan los últimos datos completos';
         }finally{refreshButton.disabled=false;status.classList.remove('cx-is-loading');}
       }
       q('cx-retry-comments').addEventListener('click',()=>refreshComments());
